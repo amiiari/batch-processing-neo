@@ -600,17 +600,31 @@ def _process_single_image(img: Image.Image, geninfo: str | None, unit_dicts: lis
         return [], [], tb, notes
 
 
-def _run_in_slot(image_path, img, geninfo, unit_dicts, char_edits, suffix, cancelled):
+def _inpaint_size(img, unit_dicts):
+    """The largest size any unit can inpaint at, for forge link's size cap: the image's own,
+    or -- with "use separate width/height" -- at least ad_inpaint_width x height, up to the
+    whole image times ad_inpaint_scale (ADetailer's get_inpaint_size_for_mask, worst case)."""
+    sizes = [(img.width, img.height)]
+    for u in unit_dicts:
+        if u.get("ad_use_inpaint_width_height"):
+            scale = float(u.get("ad_inpaint_scale") or 1)
+            sizes.append((max(int(u.get("ad_inpaint_width") or 0), round(img.width * scale)),
+                          max(int(u.get("ad_inpaint_height") or 0), round(img.height * scale))))
+    return max(sizes, key=lambda wh: wh[0] * wh[1])
+
+
+def _run_in_slot(image_path, img, geninfo, unit_dicts, char_edits, suffix, cancelled, status=None):
     """A forge link slot's image: run on the owner's Forge (the /adetailer endpoint below), the
-    prompt its faces get checked first (the image's, her edits, every unit's), and saved in this
-    slot. -> like _process_single_image."""
+    prompt its faces get checked first (the image's, her edits, every unit's) at the largest
+    size it inpaints at, and saved in this slot. -> like _process_single_image."""
     params = bshared.parse_generation_parameters(geninfo or "", [])
     prompt = bshared.apply_character_edits(params.get("Prompt", ""), char_edits)
     prompt = "\n".join([prompt] + [u.get("ad_prompt") or "" for u in unit_dicts])
     negative = "\n".join([params.get("Negative prompt", "")] + [u.get("ad_negative_prompt") or "" for u in unit_dicts])
     body = {"image": bshared.file_b64(image_path), "unit_dicts": unit_dicts, "char_edits": char_edits}
-    pics, infotexts, error, notes = bshared.run_remote("/adetailer", body, prompt, negative, img.width, img.height,
-                                                      cancelled=cancelled)
+    pics, infotexts, error, notes = bshared.run_remote("/adetailer", body, prompt, negative,
+                                                      *_inpaint_size(img, unit_dicts),
+                                                      cancelled=cancelled, status=status)
     if pics:
         outdir = (getattr(shared.opts, "batch_adetailer_output_dir", None) or shared.opts.outdir_samples
                   or shared.opts.outdir_img2img_samples)
@@ -800,25 +814,29 @@ def batch_adetailer_process(store, paths, sel, use_original_name, filename_suffi
         # Real generations get this from the UI's wrap_gradio_gpu_call wrapper.
         # queue_lock, like wrap_gradio_gpu_call: without it a txt2img/API job and
         # this image would share shared.state, each begin()/end() clobbering the other.
-        with call_queue.queue_lock:
-            shared.state.begin(job="batch_adetailer")
-            try:
-                # GPU work must run on Forge's main thread, same as img2img()
-                # (img2img.py routes through main_thread.run_and_wait_result).
-                if bshared.SLOT:
-                    # forge link: the owner's Forge runs it (checked, queued), this slot keeps it
-                    result_images, _infotexts, error_tb, notes = _run_in_slot(
-                        image_path, img, geninfo, unit_dicts, char_store.get(image_path), filename_suffix,
-                        cancelled=lambda: bshared.cancel_requested(STAGE, my_run))
-                else:
+        if bshared.SLOT:
+            # forge link: the owner's Forge runs it (checked, queued), this slot keeps it.
+            # Nothing runs here, so no queue_lock/shared.state -- and the wait streams
+            # its queue position instead of blocking every other job in the slot.
+            result_images, _infotexts, error_tb, notes = yield from bshared.live(
+                lambda line: (all_results, f"[{idx + 1}/{total}] {name}: {line}"),
+                _run_in_slot, image_path, img, geninfo, unit_dicts, char_store.get(image_path),
+                filename_suffix, cancelled=lambda: bshared.cancel_requested(STAGE, my_run))
+            stopped = False
+        else:
+            with call_queue.queue_lock:
+                shared.state.begin(job="batch_adetailer")
+                try:
+                    # GPU work must run on Forge's main thread, same as img2img()
+                    # (img2img.py routes through main_thread.run_and_wait_result).
                     result_images, _infotexts, error_tb, notes = main_thread.run_and_wait_result(
                         _process_single_image, img, geninfo, unit_dicts, save_opts, char_store.get(image_path)
                     )
-            finally:
-                # Read before end() and inside the lock: once released, the next
-                # job's begin() resets these flags.
-                stopped = shared.state.interrupted or shared.state.stopping_generation
-                shared.state.end()
+                finally:
+                    # Read before end() and inside the lock: once released, the next
+                    # job's begin() resets these flags.
+                    stopped = shared.state.interrupted or shared.state.stopping_generation
+                    shared.state.end()
 
         shared.total_tqdm.clear()
 

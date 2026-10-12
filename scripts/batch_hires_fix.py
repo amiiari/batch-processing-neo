@@ -437,9 +437,9 @@ def batch_hires_fix_process(
         # this image would share shared.state, each begin()/end() clobbering the other.
         if bshared.SLOT:
             # forge link: the owner's Forge runs it (checked, queued), this slot keeps it
-            yield all_results, f"[{idx + 1}/{total}] {name}: waiting for the GPU / running..."
-            result_images, _infotexts, error_tb, notes = _run_in_slot(
-                image_path, img, geninfo, hires_params, prompt_override, filename_suffix,
+            result_images, _infotexts, error_tb, notes = yield from bshared.live(
+                lambda line: (all_results, f"[{idx + 1}/{total}] {name}: {line}"),
+                _run_in_slot, image_path, img, geninfo, hires_params, prompt_override, filename_suffix,
                 cancelled=lambda: bshared.cancel_requested(STAGE, my_run))
             stopped = False
         else:
@@ -498,7 +498,7 @@ def batch_hires_fix_process(
 
     yield all_results, status_text
 
-def _run_in_slot(image_path, img, geninfo, hires_params, prompt_override, suffix, cancelled):
+def _run_in_slot(image_path, img, geninfo, hires_params, prompt_override, suffix, cancelled, status=None):
     """A forge link slot's image: run on the owner's Forge (the /hires endpoint below), checked
     at the size it comes out, and saved in this slot. -> like _process_single_image."""
     params = bshared.parse_generation_parameters(geninfo or "", [])
@@ -511,7 +511,7 @@ def _run_in_slot(image_path, img, geninfo, hires_params, prompt_override, suffix
         width, height = round(img.width * scale), round(img.height * scale)
     body = {"image": bshared.file_b64(image_path), "hires_params": hires_params, "prompt_override": prompt_override}
     pics, infotexts, error, notes = bshared.run_remote("/hires", body, prompt, params.get("Negative prompt", ""),
-                                                      width, height, cancelled=cancelled)
+                                                      width, height, cancelled=cancelled, status=status)
     if pics:
         outdir = (getattr(shared.opts, "batch_hires_fix_output_dir", None) or shared.opts.outdir_samples
                   or shared.opts.outdir_txt2img_samples)

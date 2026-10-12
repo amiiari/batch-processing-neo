@@ -701,18 +701,46 @@ def host_get(route, timeout=30):
         return json.load(r)
 
 
-def run_remote(route, body, prompt, negative, width, height, cancelled=None):
+def run_remote(route, body, prompt, negative, width, height, cancelled=None, status=None):
     """One image on the owner's Forge, through forge link (its blocklist, size cap and GPU
-    queue). -> (images, infotexts, error or None, notes), like _process_single_image."""
+    queue; `status` gets its queue lines). -> (images, infotexts, error or None, notes), like
+    _process_single_image."""
     link = getattr(shared, "forgelink", None)
     if link is None:
         return [], [], "forge link's gate isn't loaded in this slot, so nothing can run. Tell amiiari.", []
     try:
-        result = link.run_on_host(API + route, body, prompt, negative, width, height, cancelled=cancelled)
+        result = link.run_on_host(API + route, body, prompt, negative, width, height,
+                                  cancelled=cancelled, status=status)
     except link.Refused as e:
         return [], [], str(e), []
     pics = [image_from_b64(b)[0] for b in result.get("images") or []]
     return pics, result.get("infotexts") or [""] * len(pics), result.get("error"), result.get("notes") or []
+
+
+def live(show, fn, *args, **kwargs):
+    """A slot's image on a batch tab: fn(*args, status=..., **kwargs) in a thread, yielding
+    show(line) for each queue line forge link reports while it runs ("you're 3rd",
+    "amiiari paused ...") -- otherwise a 15-minute wait reads as a hang. Use as
+    `result = yield from live(...)`."""
+    import queue
+    import threading
+    lines, out = queue.Queue(), {}
+
+    def run():
+        try:
+            out["result"] = fn(*args, status=lines.put, **kwargs)
+        except BaseException as e:
+            out["error"] = e
+        finally:
+            lines.put(None)
+
+    threading.Thread(target=run, daemon=True).start()
+    while (line := lines.get()) is not None:
+        if line:
+            yield show(line)
+    if "error" in out:
+        raise out["error"]
+    return out["result"]
 
 
 def save_in_slot(pics, infotexts, outdir, stem, suffix):

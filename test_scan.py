@@ -386,4 +386,29 @@ else:
     bshared.replay_script_args(runner, args, {"a": "A", "b": "B"})
     assert args == [0, "p", "A", "B", "d3", "d4", "d5"], args
 
+# --- a slot's wait streams forge link's queue lines; the result comes out the end ---
+def _job(x, status):
+    status("waiting for the GPU - you're 2nd")
+    status("")                                   # granted: not shown
+    return x * 2
+_seen = []
+def _outer():
+    _seen.append((yield from bshared.live(lambda l: ("res", l), _job, 21)))
+assert list(_outer()) == [("res", "waiting for the GPU - you're 2nd")] and _seen == [42]
+def _boom(status):
+    raise KeyError("x")
+try:
+    list(bshared.live(lambda l: l, _boom))
+    raise AssertionError("an error in the job was swallowed")
+except KeyError:
+    pass
+
+# --- ADetailer's own inpaint size is what forge link's size cap must see ---
+_img = SimpleNamespace(width=832, height=1216)
+assert bad._inpaint_size(_img, [{}]) == (832, 1216)
+assert bad._inpaint_size(_img, [{"ad_use_inpaint_width_height": True, "ad_inpaint_width": 2048,
+                                  "ad_inpaint_height": 2048}]) == (2048, 2048)
+assert bad._inpaint_size(_img, [{"ad_use_inpaint_width_height": True, "ad_inpaint_width": 512,
+                                  "ad_inpaint_height": 512, "ad_inpaint_scale": 2}]) == (1664, 2432)
+
 print("ok")
