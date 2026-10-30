@@ -9,7 +9,6 @@ core parameterized with this stage's record.
 import importlib
 import json
 import os
-import re
 import time
 import traceback
 from contextlib import closing
@@ -85,10 +84,6 @@ def _pending_bases(folder):
 # from its own infotext, exactly as before — so membership, not truthiness,
 # decides: an entry of "" is a real override (hires with no prompt).
 # ──────────────────────────────────────────────
-# `<n>r<rev>` with any pipeline suffix: 20r3, 20r3-adetailer, 20r3-adetailer-base.
-_REVISION_RE = re.compile(r"^(\d+)r(\d+)(?:-.+)?$", re.IGNORECASE)
-
-
 def _prompt_for(store, path):
     store = store or {}
     return str(store[path]) if path in store else bshared.image_prompt(path)
@@ -102,14 +97,14 @@ def _first_revision_prompt(path):
     Only the *latest* revision of each image is ever loaded into this tab, so the
     earlier ones sit on disk but never in the gallery — hence reading them here.
     """
-    m = _REVISION_RE.match(os.path.splitext(os.path.basename(path))[0])
+    m = bshared.REVISION_RE.match(os.path.splitext(os.path.basename(path))[0])
     if not m:
         return None, "that filename isn't `<number>r<revision>` — no earlier revision to read."
 
     number = m.group(1)
     by_rev: dict = {}
     for stem, fname in bshared.image_stems(os.path.dirname(path)).items():
-        rm = _REVISION_RE.match(stem)
+        rm = bshared.REVISION_RE.match(stem)
         # String-compare the number so 020r1 and 20r1 stay different images.
         if rm and rm.group(1) == number:
             by_rev.setdefault(int(rm.group(2)), []).append((stem, fname))

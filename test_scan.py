@@ -57,13 +57,17 @@ with tempfile.TemporaryDirectory() as root:
     touch(nested, "9r1.png")
 
     # One entry per set: its own folder + its Tests folder, counted together.
-    # Folders without a Tests marker (scratch, references) aren't sets; work
+    # Folders with neither a Tests marker nor NrM images aren't sets; work
     # below Tests (Finished archives) isn't scanned.
     set_a = os.path.join(root, "Commission 1 - A")
     touch(set_a, "8r1.png")                # + the 2 pending in its Tests -> 3
     touch(tests, "Finished", "7r1.png")
     touch(root, "random", "junk.png")
     set_b = os.path.join(root, "Commission 2 - B")   # pending only in Tests
+
+    # An event set keeps its NrM images directly in it, no Tests folder.
+    event = os.path.join(root, "2026 Halloween")
+    touch(event, "1r1.png"); touch(event, "1r3.png")
 
     # Request sets have no Tests subfolder — being inside Requests is the marker.
     req = os.path.join(root, "Requests", "Request 1 - X")
@@ -80,10 +84,11 @@ with tempfile.TemporaryDirectory() as root:
 
     bshared.shared.opts.batch_hires_fix_scan_roots = root + ";" + os.path.join(root, "missing")
     choices = bshared.scan_test_folders(bhf.STAGE)
-    assert [c[1] for c in choices] == [set_a, set_b, nested, req], choices
-    assert "(3 to do)" in choices[0][0], choices
-    assert "(1 to do)" in choices[1][0] and "(2 to do)" in choices[2][0], choices
-    assert "(3 to do)" in choices[3][0], choices  # 1r13 + 2r1 + flower2
+    assert [c[1] for c in choices] == [event, set_a, set_b, nested, req], choices
+    assert "(1 to do)" in choices[0][0], choices  # 1r3 only
+    assert "(3 to do)" in choices[1][0], choices
+    assert "(1 to do)" in choices[2][0] and "(2 to do)" in choices[3][0], choices
+    assert "(3 to do)" in choices[4][0], choices  # 1r13 + 2r1 + flower2
 
     # Drag-dropped copies resolve back to their originals: same name in two sets,
     # told apart by content; a name that exists nowhere stays a temp path.
@@ -171,12 +176,17 @@ with tempfile.TemporaryDirectory() as root:
     assert latest == ["1r13-hires.png", "2r1-hires.png",
                       "flower2-hires.png"], latest
 
+    # A newer base not hires-fixed yet supersedes the older revision's -hires.
+    touch(req, "2r2.png")
+    latest = [os.path.basename(p) for p in bad._hires_images(req)]
+    assert latest == ["1r13-hires.png", "flower2-hires.png"], latest
+
     bshared.shared.opts.batch_adetailer_scan_roots = root + ";" + os.path.join(root, "missing")
     choices = bshared.scan_test_folders(bad.STAGE)
     assert [c[1] for c in choices] == [set_a, set_b, nested, req], choices
     assert "(3 to do)" in choices[0][0], choices
     assert "(1 to do)" in choices[1][0] and "(2 to do)" in choices[2][0], choices
-    assert "(3 to do)" in choices[3][0], choices  # 1r13 + 2r1 + flower2
+    assert "(2 to do)" in choices[3][0], choices  # 1r13 + flower2
 
     a = touch(tests, "9r1-hires.png", data=b"AAA")
     b = touch(nested, "9r1-hires.png", data=b"BBB")

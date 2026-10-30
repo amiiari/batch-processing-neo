@@ -197,16 +197,18 @@ process, but with an empty prompt) and set the hires-fix parameters:
 
 The **📁 Test Folders** panel at the top of each tab searches the roots
 configured in Settings, up to 3 levels deep, for **sets** — a set is any folder
-that has a `Tests` subfolder. So one root covers sets kept directly under it
+that has a `Tests` subfolder or `NrM` images (`1r1.png`, `12r3-hires.png`)
+directly in it, like `<root>/2026 Halloween`. So one root covers sets kept directly under it
 (`<root>/Commission 12`) *and* sets kept in a group folder
 (`<root>/Commissions/Commission 12`). **Requests groups** are the exception:
 folders inside a `Requests` folder are sets even without a `Tests` subfolder
 (they keep their images directly in the folder).
 
 One entry covers both halves of a set: its own folder and its `Tests` folder
-are scanned and loaded together. Nothing else is — archives under
-`Tests/Finished`, a `Reference` folder and loose scratch directories are not
-work in progress.
+are scanned and loaded together. A `Tests` folder and archives under
+`Tests/Finished` are never sets of their own. Any other folder with `NrM`
+images is, scratch folders included — name scratch images something else to
+keep them off the list.
 
 The panel is a **to-do list** of pending work:
 

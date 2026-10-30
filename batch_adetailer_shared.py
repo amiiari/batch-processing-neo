@@ -72,16 +72,18 @@ _patch_select_check()
 
 _IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".jxl", ".avif", ".heif")
 _VARIANT_TOKENS = ("-adetailer", "-hires", "-edited", "-base")
+# `<image>r<revision>` with any pipeline suffix: 1r1, 10r13, 20r3-hires-adetailer.
+# Digits-only prefix on purpose — a looser match would swallow names like flower2.png.
+REVISION_RE = re.compile(r"^(\d+)r(\d+)(?:-.+)?$", re.IGNORECASE)
 
 
 class Stage:
     """One pipeline stage's knobs — everything else in this module is shared."""
 
-    def __init__(self, name, opt_prefix, revision_re, is_input, done_suffixes,
+    def __init__(self, name, opt_prefix, is_input, done_suffixes,
                  pending_label, empty_label):
         self.name = name                    # settings-section name, used in messages
         self.opt_prefix = opt_prefix        # settings keys: <prefix>_scan_roots, ...
-        self.revision_re = revision_re      # `<n>r<rev>` naming for this stage's inputs
         self.is_input = is_input            # stem -> is one of this stage's inputs
         self.done_suffixes = done_suffixes  # any <stem><suffix> sibling = done
         self.pending_label = pending_label  # folder panel label while work is pending
@@ -93,9 +95,6 @@ class Stage:
 HIRES_STAGE = Stage(
     name="Batch Hires-Fix",
     opt_prefix="batch_hires_fix",
-    # `<image>r<revision>` naming: 1r1, 1r2, 10r13. Digits-only prefix on purpose —
-    # a looser match would swallow names like flower2.png.
-    revision_re=re.compile(r"^(\d+)r(\d+)$", re.IGNORECASE),
     # Pipeline outputs (-adetailer, -hires, -edited, -base) and their collision
     # copies are not bases.
     is_input=lambda stem: not any(tok in stem.lower() for tok in _VARIANT_TOKENS),
@@ -108,15 +107,13 @@ HIRES_STAGE = Stage(
         "Nothing pending — every set under {roots} already has -hires "
         "results. Load a folder by path below, or widen the roots in "
         "Settings → Batch Hires-Fix. (A set is a folder with a Tests "
-        "subfolder, or any folder inside a Requests folder.)"
+        "subfolder or NrM images in it, or any folder inside a Requests folder.)"
     ),
 )
 
 ADETAILER_STAGE = Stage(
     name="Batch ADetailer",
     opt_prefix="batch_adetailer",
-    # Same naming with this stage's input suffix: 1r1-hires, 10r13-hires.
-    revision_re=re.compile(r"^(\d+)r(\d+)-hires$", re.IGNORECASE),
     # The endswith test also excludes this stage's own outputs (-hires-adetailer)
     # and collision copies (-hires-1).
     is_input=lambda stem: stem.endswith("-hires"),
@@ -128,7 +125,7 @@ ADETAILER_STAGE = Stage(
         "Nothing pending — every -hires image under {roots} already has "
         "an -adetailer version. Load a folder by path below, or widen the roots "
         "in Settings → Batch ADetailer. (A set is a folder with a Tests "
-        "subfolder, or any folder inside a Requests folder.)"
+        "subfolder or NrM images in it, or any folder inside a Requests folder.)"
     ),
 )
 
@@ -195,18 +192,20 @@ def image_stems(folder):
             for f in files if os.path.splitext(f)[1].lower() in _IMAGE_EXTS}
 
 
-def latest_revisions(paths, revision_re):
-    """Only the highest `<n>r<rev>` revision of each image number; names outside
-    that convention pass through untouched."""
+def latest_revisions(paths, stems):
+    """Only the `paths` that are the highest `<n>r<rev>` revision of their image
+    number among `stems` — every image in the folder, not just this stage's
+    inputs, so 1r2-hires drops out as soon as 1r3 exists, hires-fixed or not.
+    Names outside that convention pass through untouched."""
     best: dict = {}
-    for p in paths:
-        m = revision_re.match(os.path.splitext(os.path.basename(p))[0])
+    for stem in stems:
+        m = REVISION_RE.match(stem)
         if m:
             key = int(m.group(1))
             best[key] = max(best.get(key, 0), int(m.group(2)))
     keep = []
     for p in paths:
-        m = revision_re.match(os.path.splitext(os.path.basename(p))[0])
+        m = REVISION_RE.match(os.path.splitext(os.path.basename(p))[0])
         if not m or int(m.group(2)) == best[int(m.group(1))]:
             keep.append(p)
     return keep
@@ -215,10 +214,10 @@ def latest_revisions(paths, revision_re):
 def stage_inputs(folder, stage):
     """Full paths of this stage's input images in `folder`; only the latest
     revision of each image number counts."""
+    stems = image_stems(folder)
     return latest_revisions(
-        [os.path.join(folder, f) for stem, f in image_stems(folder).items()
-         if stage.is_input(stem)],
-        stage.revision_re)
+        [os.path.join(folder, f) for stem, f in stems.items() if stage.is_input(stem)],
+        stems)
 
 
 def pending_inputs(folder, stage):
@@ -253,18 +252,20 @@ def set_folders(stage):
     """
     [(label, set_folder)] for every set under the scan roots.
 
-    A *set* is a folder that has a Tests subfolder — that marker is what the
-    workflow already maintains, and it's the only reliable way to tell a real
-    set from the archives and scratch dirs sitting beside it (Reference,
-    Tests/Finished, loose scratch folders). Request sets are the exception:
-    they keep their images directly in the folder with no Tests subfolder, so
-    there the *group* is the marker — anything inside a "Requests" folder is a
-    set.
+    A *set* is a folder that has a Tests subfolder, or `<n>r<rev>` images
+    directly in it (event sets like "2026 Halloween" keep their images there
+    with no Tests folder). A Tests folder and anything below it (Finished
+    archives) is never a set of its own — its parent covers it. Request sets
+    are the other exception: anything inside a "Requests" folder is a set,
+    whatever its images are named.
     """
     return [(os.path.basename(dirpath), dirpath)
-            for dirpath, dirnames, _files in walk_roots(stage)
+            for dirpath, dirnames, files in walk_roots(stage)
             if any(d.lower() == "tests" for d in dirnames)
-            or os.path.basename(os.path.dirname(dirpath)).lower() == "requests"]
+            or os.path.basename(os.path.dirname(dirpath)).lower() == "requests"
+            or ("tests" not in dirpath.lower().split(os.sep)
+                and any(os.path.splitext(f)[1].lower() in _IMAGE_EXTS
+                        and REVISION_RE.match(os.path.splitext(f)[0]) for f in files))]
 
 
 def set_scan_dirs(set_folder):
