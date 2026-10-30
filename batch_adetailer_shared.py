@@ -2,7 +2,7 @@
 Shared core for the Batch ADetailer / Batch Hires-Fix tabs.
 
 Both tabs work the same refine pipeline over commission/request sets:
-    NrM.png -> NrM-hires.png (+ NrM-base.png if ticked) -> NrM-hires-adetailer.png
+    NrM.png -> NrM-hires.png -> NrM-hires-adetailer.png
 and share everything that isn't stage-specific: set scanning, revision picking,
 dragged-file resolution, default script args, LoRA repair, infotext
 inheritance, original-name saving, and batch cancelling. The stage differences
@@ -95,8 +95,8 @@ class Stage:
 HIRES_STAGE = Stage(
     name="Batch Hires-Fix",
     opt_prefix="batch_hires_fix",
-    # Pipeline outputs (-adetailer, -hires, -edited, -base) and their collision
-    # copies are not bases.
+    # Pipeline outputs (-adetailer, -hires, -edited, and the -base twins older
+    # runs saved) and their collision copies are not bases.
     is_input=lambda stem: not any(tok in stem.lower() for tok in _VARIANT_TOKENS),
     # A base with a plain -adetailer sibling went through the old adetailer-first
     # chain and is left alone; an -edited one was finished by hand.

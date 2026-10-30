@@ -61,8 +61,7 @@ def _register_settings():
 #
 # Hires-fix runs first: it picks up base images (NrM.png) that have no -hires
 # successor and saves the hires-fix result as <stem>-hires.png, which Batch
-# ADetailer then takes. A plain Lanczos upscale (<stem>-base.png) at the same
-# resolution is saved too only when that box is ticked (off by default).
+# ADetailer then takes.
 # ──────────────────────────────────────────────
 def _base_images(folder):
     return bshared.stage_inputs(folder, STAGE)
@@ -124,26 +123,6 @@ def _first_revision_prompt(path):
         if prompt:
             return prompt, f"loaded the prompt from `{fname}`."
     return None, f"revision {number}r{rev} exists, but none of its files carry a prompt."
-
-
-# ──────────────────────────────────────────────
-# Saving
-# ──────────────────────────────────────────────
-def _save_base_copy(img: Image.Image, geninfo: str | None, stem: str, outdir: str, size):
-    """
-    Plain Lanczos upscale of the source at the hires result's exact size,
-    saved as <stem>-base.png next to it — the image with no hires pass, for
-    comparing or layering by hand. Carries the source's generation
-    info. Skipped if it already exists (re-runs stay idempotent).
-    """
-    dest = os.path.join(outdir, f"{stem}-base.png")
-    if os.path.exists(dest):
-        return
-    from PIL.PngImagePlugin import PngInfo
-    meta = PngInfo()
-    if geninfo:
-        meta.add_text("parameters", geninfo)
-    img.resize(size, Image.LANCZOS).save(dest, pnginfo=meta)
 
 
 # ──────────────────────────────────────────────
@@ -264,15 +243,6 @@ def _process_single_image(img: Image.Image, geninfo: str | None, hires_params: d
         if save_opts.get("use_original_name"):
             bshared.save_with_original_name(processed, p, save_opts)
 
-        if save_opts.get("base_copy") and processed.images:
-            # The Krita edit stage layers -hires over an unedited upscale of
-            # the same size; a twin failure shouldn't fail the image.
-            try:
-                _save_base_copy(img, geninfo, save_opts["stem"],
-                                p.outpath_samples, processed.images[0].size)
-            except Exception as e:
-                print(f"[Batch Hires-Fix] -base copy failed: {e}")
-
         return processed.images, processed.infotexts, None, notes
     except Exception:
         tb = traceback.format_exc()
@@ -293,7 +263,6 @@ def batch_hires_fix_process(
     hr_cfg,
     use_original_name,
     filename_suffix,
-    save_base_copy=False,
     save_to_source=False,
     prompt_store=None,
     sel=None,
@@ -304,8 +273,6 @@ def batch_hires_fix_process(
     Main batch processing function. Processes each image through hires-fix
     sequentially and collects all results.
 
-    save_base_copy: also save a plain Lanczos upscale of each source as
-    <stem>-base.png at the result's resolution (no hires pass; off by default).
     save_to_source: each result is saved into the directory its source image
     came from (folder mode), instead of the configured output directory.
     prompt_store/sel/live_prompt: the per-image prompt editor's state — see
@@ -317,7 +284,7 @@ def batch_hires_fix_process(
         yield [], "No images to process. Please drag and drop some images first."
         return
     if bshared.SLOT:
-        save_to_source = save_base_copy = False
+        save_to_source = False
 
     skip_errors = shared.opts.batch_hires_fix_skip_errors
 
@@ -399,7 +366,6 @@ def batch_hires_fix_process(
             "use_original_name": bool(use_original_name),
             "stem": os.path.splitext(fname)[0],
             "suffix": filename_suffix or "",
-            "base_copy": bool(save_base_copy),
         }
         if save_to_source:
             # The downstream pipeline (and the pending scan) key on
@@ -548,14 +514,12 @@ def batch_hires_fix_process_folders(
     hr_sampler_name,
     hr_scheduler,
     hr_cfg,
-    save_base_copy=False,
     prompt_store=None,
     char_store=None,
 ):
     """
     Folder mode: hires-fix every pending base image in the selected Tests
-    folders, saving each result (plus its -base Lanczos twin, if ticked) back
-    into the folder it came from.
+    folders, saving each result back into the folder it came from.
     """
     if bshared.SLOT:
         yield [], "Folders aren't available here: drop your images in instead."
@@ -589,7 +553,6 @@ def batch_hires_fix_process_folders(
         hr_cfg,
         True,
         "-hires",
-        save_base_copy=save_base_copy,
         save_to_source=True,
         # Edits made after a "📥 Load for editing" still apply if the same
         # images are run from the folder button (both key on the real path).
@@ -1099,13 +1062,6 @@ def _build_ui_tab():
                         scale=1,
                     )
 
-                save_base_copy = gr.Checkbox(
-                    value=False,
-                    visible=not bshared.SLOT,
-                    label="Also save a plain Lanczos upscale with no hires pass "
-                          "(<name>-base.png, same size as the result)",
-                )
-
                 # Ticked automatically by "📂 Load Folder". Forces <name>-hires.png,
                 # so the suffix box above is ignored while this is on.
                 save_to_source = gr.Checkbox(
@@ -1216,7 +1172,6 @@ def _build_ui_tab():
                 hr_sampler_name,
                 hr_scheduler,
                 hr_cfg,
-                save_base_copy,
                 prompt_store,
                 char_state,
             ],
@@ -1329,7 +1284,6 @@ def _build_ui_tab():
                 hr_cfg,
                 use_original_name,
                 filename_suffix,
-                save_base_copy,
                 save_to_source,
                 prompt_store,
                 sel_state,

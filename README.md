@@ -27,8 +27,9 @@ each image number is picked up. Hires-fix runs first, then ADetailer repaints
 the faces on the hires result, so the faces are the last thing touched. A
 layered edit stage (e.g. the content manager's Krita stage) puts the
 `-hires-adetailer` result on top of the `-hires` image, so a face repaint that
-went wrong can be erased per-region. The hires stage can also save a plain
-Lanczos `-base` upscale with no hires pass (off by default).
+went wrong can be erased per-region. The unedited base, Lanczos-upscaled to
+the same size, can be added under both from a button in Krita's Layers docker
+(the AI Diffusion fork).
 
 You don't have to adopt any of this to use the tabs — plain drag-and-drop with
 a custom filename suffix works on any images.
@@ -149,9 +150,6 @@ process, but with an empty prompt) and set the hires-fix parameters:
   styles, seed (with variation seed and strength), steps, sampler, scheduler,
   CFG, clip skip, and shift (distilled CFG) are read from its embedded
   generation info, so every image is upscaled exactly the way it was generated.
-- **`-base` Lanczos twin** — optionally saves a plain upscale of the source at
-  the result's exact size (no model pass). Off by default, idempotent on
-  re-runs.
 - **Full lightbox preview** — click a result for the full-size viewer with ←/→
   arrow-key navigation, same as the txt2img gallery.
 
@@ -242,7 +240,7 @@ own outputs (`<name>-hires.png` in txt2img, `<name>-adetailer.png` in img2img).
   checked again.
 - Batch ADetailer offers the owner's ADetailer units, read from her Forge.
 - Nothing that touches the owner's disk is there: no test folders, folder loading,
-  save-beside-the-source, `-base` copy, prompt export or first-revision lookup. Those are
+  save-beside-the-source, prompt export or first-revision lookup. Those are
   hidden, and refused server-side (folder listing returns nothing, scan roots are empty)
   whatever a client sends. The filename filter is off too.
 - The owner's endpoints are `POST /batch-processing/v1/hires`, `POST
