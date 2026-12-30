@@ -25,7 +25,6 @@ import re
 import sys
 import tempfile
 import urllib.request
-import weakref
 
 import gradio as gr
 from PIL import Image
@@ -380,9 +379,6 @@ def filter_suffix(paths, suffix_filter):
 # ──────────────────────────────────────────────
 # Default script args — mirrors modules/api/api.py :: init_default_script_args
 # ──────────────────────────────────────────────
-_script_args_cache: dict = {}  # role -> (runner weakref, args)
-
-
 def get_default_script_args(runner, role):
     """
     Build a script_args list of the exact length `runner` (the img2img or
@@ -390,39 +386,21 @@ def get_default_script_args(runner, role):
     and every alwayson script's slice filled with that script's own UI default
     values.
 
-    This is the same technique Forge Neo's API uses (init_default_script_args)
-    when there is no live UI to source args from. Passing placeholder Nones
-    instead breaks alwayson scripts (adetailer, dynamic prompts, ...) that
-    index into their args expecting real values.
+    The defaults come from script.api_info, recorded when the page was built —
+    exactly what Forge Neo's API does (init_default_script_args). Passing
+    placeholder Nones instead breaks alwayson scripts (adetailer, dynamic
+    prompts, ...) that index into their args expecting real values.
 
-    Known-fragile: this re-invokes .ui() on the runner's live script
-    singletons. Harmless today (ScriptRunner.infotext_fields was already
-    flattened at page build, and the throwaway Blocks context swallows the new
-    components), but a script whose ui() carries side effects re-runs them here.
+    Never by calling script.ui() again: that re-runs every script's side
+    effects, and since Forge's "refresh models" change X/Y/Z plot's and the
+    refiner's ui() register a refresh callback, which raises "Cannot register
+    callback after forge_main_entry" once the page exists.
     """
-    last_arg_index = 1
-    for script in runner.scripts:
-        if last_arg_index < script.args_to:
-            last_arg_index = script.args_to
-
-    # Keyed on the runner's identity, not just length: an in-process Reload UI
-    # builds new ScriptRunners with new script instances, and a same-length
-    # cache from the old UI would serve stale defaults. Weakref so a dead
-    # runner isn't kept alive by its own cache entry.
-    ref, args = _script_args_cache.get(role, (None, None))
-    if ref is not None and ref() is runner and len(args) == last_arg_index:
-        return args
-
-    script_args = [None] * last_arg_index
+    script_args = [None] * max([1] + [s.args_to for s in runner.scripts])
     script_args[0] = 0
-
-    with gr.Blocks():  # script.ui() creates gradio components; needs a Blocks context
-        for script in runner.scripts:
-            ui_elems = script.ui(script.is_img2img)
-            if ui_elems:
-                script_args[script.args_from : script.args_to] = [elem.value for elem in ui_elems]
-
-    _script_args_cache[role] = (weakref.ref(runner), script_args)
+    for script in runner.scripts:
+        if script.api_info is not None:
+            script_args[script.args_from : script.args_to] = [a.value for a in script.api_info.args]
     return script_args
 
 

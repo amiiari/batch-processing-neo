@@ -421,4 +421,15 @@ assert bad._inpaint_size(_img, [{"ad_use_inpaint_width_height": True, "ad_inpain
 assert bad._inpaint_size(_img, [{"ad_use_inpaint_width_height": True, "ad_inpaint_width": 512,
                                   "ad_inpaint_height": 512, "ad_inpaint_scale": 2}]) == (1664, 2432)
 
+# default script args come from the page's recorded api_info, never a second ui()
+# call: since Forge's "refresh models", X/Y/Z's ui() raises after startup.
+def _boom(*a):
+    raise RuntimeError("Cannot register callback after forge_main_entry")
+_arg = lambda v: SimpleNamespace(value=v)
+_runner = SimpleNamespace(scripts=[
+    SimpleNamespace(args_from=1, args_to=3, ui=_boom, api_info=SimpleNamespace(args=[_arg(True), _arg("x")])),
+    SimpleNamespace(args_from=3, args_to=4, ui=_boom, api_info=None),
+])
+assert bshared.get_default_script_args(_runner, "img2img") == [0, True, "x", None]
+
 print("ok")
